@@ -1,0 +1,77 @@
+name: Compilar Freeder para PC (Rust)
+
+# Compila la aplicación de escritorio para Windows, Linux y macOS y deja los ejecutables en «Artifacts».
+# Cómo usarlo: pestaña Actions → «Compilar Freeder para PC (Rust)» → «Run workflow». Tarda unos 10–20 minutos.
+# Si algo falla, cada sistema sube además un artefacto «logs-…» con los registros de las pruebas y de la compilación.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  compilar:
+    name: ${{ matrix.nombre }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-latest, nombre: Windows, archivo: freeder.exe }
+          - { os: ubuntu-latest, nombre: Linux, archivo: freeder }
+          - { os: macos-latest, nombre: macOS, archivo: freeder }
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Paquetes del sistema (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y pkg-config libasound2-dev libspeechd-dev libxkbcommon-dev libwayland-dev \
+            libx11-dev libxcursor-dev libxrandr-dev libxi-dev libgl1-mesa-dev
+
+      - name: Rust estable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Caché de dependencias
+        uses: Swatinem/rust-cache@v2
+
+      # Las pruebas no bloquean la compilación: si alguna falla en un sistema, el ejecutable se genera igual y el registro dice cuál.
+      - name: Pruebas (núcleo y plataforma)
+        continue-on-error: true
+        run: |
+          mkdir -p logs
+          cargo test --locked -p freeder-core -p freeder-platform 2>&1 | tee logs/01_pruebas.log
+
+      - name: Compilar (release)
+        run: |
+          mkdir -p logs
+          cargo build --locked --release -p freeder-app 2>&1 | tee logs/02_compilar.log
+
+      - name: Empaquetar
+        run: |
+          mkdir -p salida
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            cp "target/release/${{ matrix.archivo }}" salida/
+          else
+            tar -czf "salida/Freeder-${{ matrix.nombre }}.tar.gz" -C target/release "${{ matrix.archivo }}"
+          fi
+
+      - name: Ejecutable
+        uses: actions/upload-artifact@v4
+        with:
+          name: Freeder-${{ matrix.nombre }}
+          path: salida/*
+          if-no-files-found: error
+
+      - name: Registros
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: logs-${{ matrix.nombre }}
+          path: logs/*
+          if-no-files-found: ignore
