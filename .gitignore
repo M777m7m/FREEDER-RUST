@@ -1,0 +1,15 @@
+# Rust
+target/
+**/*.rs.bk
+
+# Datos de ejecución y capturas de prueba
+freeder_datos/
+*.log
+logs/
+salida/
+
+# Editores y sistema
+.idea/
+.vscode/
+.DS_Store
+__pycache__/
