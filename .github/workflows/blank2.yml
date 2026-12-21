@@ -1,0 +1,95 @@
+name: Compilar Freeder para Windows (Rust)
+
+# Compila Freeder para Windows y deja freeder.exe en «Artifacts».
+# Cómo usarlo: pestaña Actions → «Compilar Freeder para Windows (Rust)» → «Run workflow». Tarda unos 10–20 minutos.
+#
+# El proyecto puede estar en el repositorio de cualquiera de estas formas (el flujo la reconoce solo):
+#   1) el archivo .zip tal cual (Freeder_Rust_v87_proyecto.zip) en la raíz del repositorio  ← la más fácil
+#   2) los archivos del proyecto directamente en la raíz
+#   3) los archivos del proyecto dentro de una sola carpeta
+# Si hay un .zip en la raíz se usa ese.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  compilar:
+    name: Windows
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Localizar el proyecto
+        run: |
+          extraer() {
+            if command -v unzip >/dev/null 2>&1; then unzip -q -o "$1" -d "$2"
+            elif command -v 7z >/dev/null 2>&1; then 7z x -y "-o$2" "$1" >/dev/null
+            else pwsh -NoProfile -Command "Expand-Archive -Force -Path '$1' -DestinationPath '$2'"
+            fi
+          }
+          buscar() {
+            # $1 = carpeta; escribe la carpeta que contiene Cargo.toml (ella misma o una subcarpeta directa)
+            if [ -f "$1/Cargo.toml" ]; then echo "$1"; return; fi
+            for d in "$1"/*/; do
+              if [ -f "${d}Cargo.toml" ]; then echo "${d%/}"; return; fi
+            done
+          }
+          PROY=""
+          ZIP="$(ls -1 *.zip 2>/dev/null | grep -i rust | head -n 1 || true)"
+          if [ -z "$ZIP" ]; then ZIP="$(ls -1 *.zip 2>/dev/null | head -n 1 || true)"; fi
+          if [ -n "$ZIP" ]; then
+            echo "Usando el archivo $ZIP"
+            extraer "$ZIP" _proyecto
+            PROY="$(buscar _proyecto)"
+          fi
+          if [ -z "$PROY" ]; then PROY="$(buscar .)"; fi
+          if [ -z "$PROY" ]; then
+            echo "::error::No encuentro el proyecto: falta Cargo.toml. Sube al repositorio el archivo Freeder_Rust_v87_proyecto.zip sin descomprimir."
+            exit 1
+          fi
+          echo "Proyecto en: $PROY"
+          echo "PROYECTO=$PROY" >> "$GITHUB_ENV"
+
+      - name: Rust estable
+        uses: dtolnay/rust-toolchain@stable
+
+      # Las pruebas no bloquean la compilación: si alguna falla, el ejecutable se genera igual y el registro dice cuál.
+      - name: Pruebas (núcleo y plataforma)
+        continue-on-error: true
+        working-directory: ${{ env.PROYECTO }}
+        run: |
+          mkdir -p logs
+          cargo test --locked -p freeder-core -p freeder-platform 2>&1 | tee logs/01_pruebas.log
+
+      - name: Compilar (release)
+        working-directory: ${{ env.PROYECTO }}
+        run: |
+          mkdir -p logs
+          cargo build --locked --release -p freeder-app 2>&1 | tee logs/02_compilar.log
+
+      - name: Empaquetar
+        working-directory: ${{ env.PROYECTO }}
+        run: |
+          mkdir -p salida
+          cp target/release/freeder.exe salida/
+
+      - name: Ejecutable
+        uses: actions/upload-artifact@v4
+        with:
+          name: Freeder-Windows
+          path: ${{ env.PROYECTO }}/salida/*
+          if-no-files-found: error
+
+      - name: Registros
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: logs-Windows
+          path: ${{ env.PROYECTO }}/logs/*
+          if-no-files-found: ignore
